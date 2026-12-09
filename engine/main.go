@@ -23,6 +23,8 @@
 package main
 
 import (
+
+	"github.com/getsentry/sentry-go"
 	"context"
 	"bufio"
 	"bytes"
@@ -1907,6 +1909,33 @@ func main() {
 	ipBurst := flag.Float64("ip-burst", 40, "per-IP burst")
 	flag.Parse()
 
+	// Sentry (sponsored account): panics and errors reach the kavach org on
+	// sentry.io. The DSN below is the kavach project's public write key;
+	// override it with SENTRY_DSN. Sentry stays optional: if init fails the
+	// engine keeps running, it only loses error reporting.
+	sentryDSN := os.Getenv("SENTRY_DSN")
+	if sentryDSN == "" {
+		sentryDSN = "https://5d61b426c5c431ca6d3e330cc7d8bd28@o4512570957758464.ingest.us.sentry.io/4512571079131136"
+	}
+	if serr := sentry.Init(sentry.ClientOptions{
+		Dsn:         sentryDSN,
+		Environment: "render-demo",
+		BeforeSend: func(ev *sentry.Event, hint *sentry.EventHint) *sentry.Event {
+			if ev.Type == "transaction" {
+				return nil // the engine has its own OpenTelemetry tracing; no duplicate spans
+			}
+			return ev
+		},
+	}); serr != nil {
+		log.Printf("kavach: sentry reporting disabled (%v)", serr)
+	} else {
+		sentry.CurrentHub().ConfigureScope(func(sc *sentry.Scope) {
+			sc.SetTag("service", "kavach-engine")
+		})
+		sentry.CaptureMessage("kavach engine started, sentry wired")
+		defer sentry.Flush(2 * time.Second)
+	}
+
 	var peers []string
 	selfIdx := 0
 	if *peersSpec != "" {
@@ -2188,5 +2217,22 @@ func main() {
 		defer shutdownTracing(context.Background())
 		log.Printf("kavach: otel tracing on, endpoint %s, sample ratio %.2f", *otelEndpoint, *otelRatio)
 	}
-	log.Fatal(http.ListenAndServe(*addr, e.tracingMiddleware(http.DefaultServeMux)))
+	log.Fatal(http.ListenAndServe(*addr, sentryRecovery(e.tracingMiddleware(http.DefaultServeMux))))
+}
+
+// sentryRecovery captures any panic that escapes a handler so it reaches
+// Sentry, logs it, keeps the process alive and answers 500. The engine's
+// own contained panics never reach this layer.
+func sentryRecovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if p := recover(); p != nil {
+				sentry.CurrentHub().Recover(p)
+				sentry.CurrentHub().Flush(2 * time.Second)
+				log.Printf("kavach: recovered panic on %s %s: %v", r.Method, r.URL.Path, p)
+				http.Error(w, `{"error":"internal panic contained"}`, http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }

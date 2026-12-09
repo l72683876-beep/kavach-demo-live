@@ -31,6 +31,21 @@ KAVACH_KEY = os.environ.get("KAVACH_KEY", "appkey")
 KAVACH_SECRET = os.environ.get("KAVACH_SECRET", "appsecret")
 WEBHOOK_TOKEN = os.environ.get("KAVACH_WEBHOOK_TOKEN", "")
 
+# Sentry (sponsored account): Flask-layer errors land in the kavach org too.
+# The DSN is the project's public write key; override with SENTRY_DSN.
+SENTRY_DSN = os.environ.get(
+    "SENTRY_DSN",
+    "https://5d61b426c5c431ca6d3e330cc7d8bd28@o4512570957758464.ingest.us.sentry.io/4512571079131136",
+)
+import sentry_sdk
+from sentry_sdk.integrations.flask import FlaskIntegration
+sentry_sdk.init(
+    dsn=SENTRY_DSN,
+    integrations=[FlaskIntegration()],
+    environment="kavach-demo",
+    traces_sample_rate=0.1,
+)
+
 app = Flask(__name__, static_folder="static", static_url_path="")
 kv = Kavach(KAVACH_URL, api_key=KAVACH_KEY, hmac_secret=KAVACH_SECRET)
 

@@ -3,6 +3,7 @@ module github.com/l72683876-beep/kavach-engine
 go 1.22
 
 require (
+	github.com/getsentry/sentry-go v0.31.1
 	github.com/jackc/pgx/v5 v5.6.0
 	go.opentelemetry.io/otel v1.28.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.28.0
